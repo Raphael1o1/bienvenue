@@ -61,7 +61,18 @@ Pour envoyer le livret aux voyageurs **avant leur arrivée** sans leur donner la
 
 **Ce que protège un code court.** Le contenu est chiffré dans le navigateur, mais le fichier chiffré est public. Un code à 4 chiffres ne représente que 10 000 possibilités : avec une dérivation de clé volontairement lente (environ 0,1 s par essai), quelqu'un qui sait programmer retrouve le code en une vingtaine de minutes avec un seul ordinateur ; avec 6 chiffres, environ 30 heures. C'est assez pour qu'un ancien voyageur ordinaire ne puisse plus rouvrir le livret après un changement de code, pas pour protéger un vrai secret. C'est pourquoi cette version est **allégée** : sans Wi-Fi ni dépôt de photos par défaut, et on peut retirer d'autres fiches (code d'entrée, boîte à clés…).
 
-**Mise en place** (sur l'ordinateur, dans le dossier `prive/`, jamais publié) :
+**Où lancer les commandes, sans rien installer : GitHub Codespaces.** Sur la page du dépôt, bouton vert *Code* → onglet *Codespaces* → *Create codespace on main* : un éditeur s'ouvre dans le navigateur, avec un terminal et Git déjà configuré. Dans le terminal :
+
+```bash
+cd outils && npm install && cd ..
+mkdir -p prive
+echo "LA_CLE_DU_QR" > prive/cle.txt     # la partie après le « # » du lien du QR (16 caractères)
+node outils/construire.mjs --dechiffrer   # recrée prive/contenu.json et prive/conditions.json
+```
+
+Le dossier `prive/` (clé, texte en clair, QR, message) reste dans le Codespace et n'est jamais publié : télécharger `prive/qr-livret.png` et `prive/message-voyageur.txt` avant de supprimer le Codespace (github.com/codespaces). Pour le recréer plus tard, il suffit de refaire ces trois commandes avec la clé.
+
+**Mise en place** (dans le dossier `prive/`, jamais publié) :
 1. `node outils/construire.mjs --sections` liste les sections et les fiches.
 2. Créer `prive/acces.json` :
    ```json
@@ -91,4 +102,4 @@ node outils/construire.mjs --dechiffrer   # recrée prive/contenu.json (clé dan
 node outils/construire.mjs                # régénère contenu.enc (même clé, même QR code)
 ```
 
-Changer la clé (supprimer `prive/cle.txt` puis reconstruire) coupe l'accès aux anciens liens, mais oblige à réimprimer le QR code.
+Changer la clé (`node outils/construire.mjs --nouvelle-cle`) coupe l'accès aux anciens liens, mais oblige à réimprimer le QR code. Sans cette option, l'outil refuse de créer une nouvelle clé quand un livret est déjà publié, et refuse une clé qui ne correspond pas à `contenu.enc` : rien n'est alors modifié.

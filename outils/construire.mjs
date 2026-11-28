@@ -5,6 +5,7 @@
 //   node outils/construire.mjs --sections         → liste les sections et les fiches (pour choisir ce qui reste derrière le code)
 //   node outils/construire.mjs --nouveau-code [N] → tire un nouveau code de N chiffres (4 par défaut), puis reconstruit
 //   node outils/construire.mjs --sans-code        → désactive l'accès par code (supprime acces.enc et conditions-acces.enc)
+//   node outils/construire.mjs --nouvelle-cle     → change volontairement la clé (les QR codes imprimés ne marchent plus : à réimprimer)
 //
 // Accès par code (avant l'arrivée) : si prive/acces.json existe, une version du livret (sans Wi-Fi ni photos
 // par défaut) est aussi chiffrée avec une clé dérivée du code : acces.enc et conditions-acces.enc.
@@ -32,15 +33,36 @@ const ITERATIONS = 600000; // PBKDF2-SHA256 : chaque essai de code coûte du tem
 const b64url = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64url = (s) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
 
+const NOUVELLE_CLE = process.argv.includes('--nouvelle-cle');
+
 async function lireCle(creer) {
   const f = path.join(PRIVE, 'cle.txt');
   const env = process.env.LIVRET_CLE;
-  if (env) return env.trim();
-  if (existsSync(f)) return (await readFile(f, 'utf8')).trim();
+  if (!NOUVELLE_CLE) {
+    if (env) return env.trim();
+    if (existsSync(f)) return (await readFile(f, 'utf8')).trim();
+  }
   if (!creer) throw new Error('Clé introuvable : mettez-la dans prive/cle.txt ou la variable LIVRET_CLE.');
+  // Une nouvelle clé rend inutilisables tous les QR codes déjà imprimés : jamais par accident.
+  if (!NOUVELLE_CLE && existsSync(path.join(RACINE, 'contenu.enc'))) {
+    throw new Error('Clé introuvable alors qu\'un livret est déjà publié (contenu.enc) : en créer une nouvelle rendrait les QR codes imprimés inutilisables. Mettez la clé du QR (la partie après le « # » du lien) dans prive/cle.txt ou dans la variable LIVRET_CLE. Pour changer volontairement de clé : --nouvelle-cle.');
+  }
+  await mkdir(PRIVE, { recursive: true });
   const s = b64url(crypto.getRandomValues(new Uint8Array(12)));
   await writeFile(f, s + '\n');
   return s;
+}
+
+/** La clé doit ouvrir le livret déjà publié : une faute de frappe ne doit pas publier un contenu que les QR imprimés n'ouvrent plus. */
+async function verifierCle(cle) {
+  const f = path.join(RACINE, 'contenu.enc');
+  if (NOUVELLE_CLE || !existsSync(f)) return;
+  const enc = JSON.parse(await readFile(f, 'utf8'));
+  try {
+    await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64url(enc.iv) }, cle, deB64url(enc.data));
+  } catch {
+    throw new Error('Cette clé ne correspond pas au livret publié (contenu.enc) : vérifiez-la (la partie après le « # » du lien du QR). Rien n\'a été modifié.');
+  }
 }
 
 async function cleAes(secret) {
@@ -65,6 +87,13 @@ async function dechiffrer() {
   await mkdir(PRIVE, { recursive: true });
   await writeFile(path.join(PRIVE, 'contenu.json'), JSON.stringify(contenu, null, 2) + '\n');
   console.log('prive/contenu.json recréé.');
+  const fCond = path.join(RACINE, 'conditions.enc');
+  if (existsSync(fCond)) {
+    const c = JSON.parse(await readFile(fCond, 'utf8'));
+    const brut = Buffer.from(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64url(c.iv) }, await cleAes(secret), deB64url(c.data)));
+    await writeFile(path.join(PRIVE, 'conditions.json'), c.gz ? gunzipSync(brut) : brut);
+    console.log('prive/conditions.json recréé.');
+  }
 }
 
 
@@ -177,6 +206,7 @@ async function chiffrer() {
   // Chiffrement AES-GCM, clé = SHA-256 du secret contenu dans le lien du QR
   const secret = await lireCle(true);
   const cle = await cleAes(secret);
+  await verifierCle(cle);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const chiffre = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cle, new TextEncoder().encode(JSON.stringify(contenu))));
   await writeFile(path.join(RACINE, 'contenu.enc'), JSON.stringify({ v: 1, iv: b64url(iv), data: b64url(chiffre) }) + '\n');
