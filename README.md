@@ -55,6 +55,15 @@ L'ancienne adresse ne peut pas rester servie en même temps que le domaine, et G
 
 L'adresse est cherchée dans cet ordre : variable `LIVRET_URL`, champ `adresse` de `site.json`, fichier `CNAME`, adresse GitHub d'origine.
 
+## Version HomeExchange (`homeexchange/`)
+
+Le même livret, sans Airbnb et avec des couleurs jaune et orange, pour les membres HomeExchange. Il a sa propre adresse (`…/homeexchange/`), sa propre clé et son propre QR : le livret Airbnb n'est pas touché.
+
+- `homeexchange/index.html` et `homeexchange/sw.js` sont **générés** à partir de `index.html` et `sw.js` par `node outils/variante-homeexchange.mjs` (chaque remplacement est vérifié, et le script refuse de continuer s'il reste « Airbnb » dans la page). Ne pas les modifier à la main : une amélioration du livret principal s'y retrouve en relançant le script.
+- Le même script dérive le contenu en clair `prive/homeexchange/contenu.json` à partir de `prive/contenu.json` : textes « Airbnb » remplacés, conditions d'Airbnb et lien partenaire propre à Airbnb retirés, pas de dépôt de photos au départ.
+- Chiffrement, clé (`prive/homeexchange/cle.txt`), lien et QR : `LIVRET_VARIANTE=homeexchange node outils/construire.mjs`. Le dossier `prive/` n'est jamais publié.
+- Pour changer le contenu : modifier `prive/contenu.json`, relancer les deux commandes, puis commit et push.
+
 ## Accès par code (avant l'arrivée)
 
 Pour envoyer le livret aux voyageurs **avant leur arrivée** sans leur donner la clé du QR : le lien **sans clé** (`https://…/`) demande alors un **code à chiffres**. Le QR du présentoir ne change pas et ouvre toujours le livret complet. Cette fonction est facultative : sans `prive/acces.json`, rien ne change.
