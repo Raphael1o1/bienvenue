@@ -26,7 +26,13 @@ import { PNG } from 'pngjs';
 import { resoudreAdresse } from './adresse.mjs';
 
 const RACINE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PRIVE = path.join(RACINE, 'prive');
+// Variante (ex. LIVRET_VARIANTE=homeexchange) : autre livret dans un sous-dossier du dépôt, avec sa propre clé,
+// son propre contenu (prive/<variante>/contenu.json) et ses propres fichiers .enc (<variante>/*.enc).
+// Sans variable, le livret principal est traité comme avant.
+const VARIANTE = (process.env.LIVRET_VARIANTE || '').trim();
+if (VARIANTE && !/^[a-z0-9-]+$/.test(VARIANTE)) throw new Error('LIVRET_VARIANTE : lettres minuscules, chiffres et tirets seulement.');
+const SORTIE = VARIANTE ? path.join(RACINE, VARIANTE) : RACINE;
+const PRIVE = VARIANTE ? path.join(RACINE, 'prive', VARIANTE) : path.join(RACINE, 'prive');
 // Adresse du livret : variable LIVRET_URL, sinon fichier CNAME (domaine personnalisé), sinon adresse GitHub.
 
 const ITERATIONS = 600000; // PBKDF2-SHA256 : chaque essai de code coûte du temps, pour qui voudrait les tester tous
@@ -44,7 +50,7 @@ async function lireCle(creer) {
   }
   if (!creer) throw new Error('Clé introuvable : mettez-la dans prive/cle.txt ou la variable LIVRET_CLE.');
   // Une nouvelle clé rend inutilisables tous les QR codes déjà imprimés : jamais par accident.
-  if (!NOUVELLE_CLE && existsSync(path.join(RACINE, 'contenu.enc'))) {
+  if (!NOUVELLE_CLE && existsSync(path.join(SORTIE, 'contenu.enc'))) {
     throw new Error('Clé introuvable alors qu\'un livret est déjà publié (contenu.enc) : en créer une nouvelle rendrait les QR codes imprimés inutilisables. Mettez la clé du QR (la partie après le « # » du lien) dans prive/cle.txt ou dans la variable LIVRET_CLE. Pour changer volontairement de clé : --nouvelle-cle.');
   }
   await mkdir(PRIVE, { recursive: true });
@@ -55,7 +61,7 @@ async function lireCle(creer) {
 
 /** La clé doit ouvrir le livret déjà publié : une faute de frappe ne doit pas publier un contenu que les QR imprimés n'ouvrent plus. */
 async function verifierCle(cle) {
-  const f = path.join(RACINE, 'contenu.enc');
+  const f = path.join(SORTIE, 'contenu.enc');
   if (NOUVELLE_CLE || !existsSync(f)) return;
   const enc = JSON.parse(await readFile(f, 'utf8'));
   try {
@@ -80,14 +86,14 @@ function relirePng(buf) {
 
 async function dechiffrer() {
   const secret = await lireCle(false);
-  const enc = JSON.parse(await readFile(path.join(RACINE, 'contenu.enc'), 'utf8'));
+  const enc = JSON.parse(await readFile(path.join(SORTIE, 'contenu.enc'), 'utf8'));
   const clair = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64url(enc.iv) }, await cleAes(secret), deB64url(enc.data));
   const contenu = JSON.parse(new TextDecoder().decode(clair));
   delete contenu.wifi.qrSvg;
   await mkdir(PRIVE, { recursive: true });
   await writeFile(path.join(PRIVE, 'contenu.json'), JSON.stringify(contenu, null, 2) + '\n');
   console.log('prive/contenu.json recréé.');
-  const fCond = path.join(RACINE, 'conditions.enc');
+  const fCond = path.join(SORTIE, 'conditions.enc');
   if (existsSync(fCond)) {
     const c = JSON.parse(await readFile(fCond, 'utf8'));
     const brut = Buffer.from(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64url(c.iv) }, await cleAes(secret), deB64url(c.data)));
@@ -150,7 +156,7 @@ async function chiffrerAcces(contenu, a, adresse) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const clair = contenuAcces(contenu, a);
   const chiffre = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cle, new TextEncoder().encode(JSON.stringify(clair))));
-  await writeFile(path.join(RACINE, 'acces.enc'), JSON.stringify({ v: 2, kdf: 'PBKDF2-SHA256', iter: ITERATIONS, salt: b64url(sel), iv: b64url(iv), data: b64url(chiffre) }) + '\n');
+  await writeFile(path.join(SORTIE, 'acces.enc'), JSON.stringify({ v: 2, kdf: 'PBKDF2-SHA256', iter: ITERATIONS, salt: b64url(sel), iv: b64url(iv), data: b64url(chiffre) }) + '\n');
 
   // Relecture comme le fait la page : dérivation depuis le code, puis déchiffrement
   const rel = await deriverCode(a.code, sel);
@@ -164,7 +170,7 @@ async function chiffrerAcces(contenu, a, adresse) {
   if (existsSync(fCond)) {
     const ivC = crypto.getRandomValues(new Uint8Array(12));
     const ch = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: ivC }, cle, gzipSync(await readFile(fCond), { level: 9 })));
-    await writeFile(path.join(RACINE, 'conditions-acces.enc'), JSON.stringify({ v: 2, gz: 1, iv: b64url(ivC), data: b64url(ch) }) + '\n');
+    await writeFile(path.join(SORTIE, 'conditions-acces.enc'), JSON.stringify({ v: 2, gz: 1, iv: b64url(ivC), data: b64url(ch) }) + '\n');
   }
 
   const message = [
@@ -209,11 +215,12 @@ async function chiffrer() {
   await verifierCle(cle);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const chiffre = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cle, new TextEncoder().encode(JSON.stringify(contenu))));
-  await writeFile(path.join(RACINE, 'contenu.enc'), JSON.stringify({ v: 1, iv: b64url(iv), data: b64url(chiffre) }) + '\n');
+  await writeFile(path.join(SORTIE, 'contenu.enc'), JSON.stringify({ v: 1, iv: b64url(iv), data: b64url(chiffre) }) + '\n');
   const retour = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, cle, chiffre)));
 
   // Lien et QR du livret (à imprimer)
-  const { adresse, source } = await resoudreAdresse(RACINE);
+  const base = await resoudreAdresse(RACINE);
+  const adresse = VARIANTE ? base.adresse + VARIANTE + '/' : base.adresse, source = base.source;
   const lien = adresse + '#' + secret;
   console.log('Adresse du livret :', adresse, `(source : ${source})`);
   const opts = { errorCorrectionLevel: 'M', margin: 4 };
@@ -232,18 +239,18 @@ async function chiffrer() {
     const brut = gzipSync(await readFile(fCond), { level: 9 });
     const ivC = crypto.getRandomValues(new Uint8Array(12));
     const ch = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: ivC }, cle, brut));
-    await writeFile(path.join(RACINE, 'conditions.enc'), JSON.stringify({ v: 1, gz: 1, iv: b64url(ivC), data: b64url(ch) }) + '\n');
+    await writeFile(path.join(SORTIE, 'conditions.enc'), JSON.stringify({ v: 1, gz: 1, iv: b64url(ivC), data: b64url(ch) }) + '\n');
     const relu = JSON.parse(gunzipSync(Buffer.from(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivC }, cle, ch))).toString('utf8'));
     console.log('conditions.enc :', ch.length, 'octets chiffrés ·', relu.parties.length, 'parties · relecture OK');
   }
   if (acces) await chiffrerAcces(contenu, acces, adresse);
-  else if (existsSync(path.join(RACINE, 'acces.enc'))) console.log('ATTENTION : acces.enc existe déjà et reste actif avec son ancien code (pas de prive/acces.json). Pour désactiver l\'accès par code : node outils/construire.mjs --sans-code.');
+  else if (existsSync(path.join(SORTIE, 'acces.enc'))) console.log('ATTENTION : acces.enc existe déjà et reste actif avec son ancien code (pas de prive/acces.json). Pour désactiver l\'accès par code : node outils/construire.mjs --sans-code.');
   else console.log('Accès par code : désactivé (pas de prive/acces.json).');
   console.log('QR du livret : version', qr.version, '·', qr.modules.size, 'modules + 4 de marge de chaque côté · relecture', relirePng(png) === lien ? 'OK' : 'ÉCHEC');
 }
 
 async function sansCode() {
-  const fichiers = ['acces.enc', 'conditions-acces.enc'].map((f) => path.join(RACINE, f)).filter((f) => existsSync(f));
+  const fichiers = ['acces.enc', 'conditions-acces.enc'].map((f) => path.join(SORTIE, f)).filter((f) => existsSync(f));
   for (const f of fichiers) await unlink(f);
   console.log(fichiers.length ? `Accès par code désactivé : ${fichiers.map((f) => path.basename(f)).join(', ')} supprimé(s). À publier (commit et push) pour que ce soit effectif.` : 'Accès par code : déjà désactivé.');
 }
